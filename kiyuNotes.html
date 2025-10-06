@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KiyuNotes v2.1</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+body{font-family:sans-serif;margin:0;padding:0;display:flex;justify-content:center;align-items:flex-start;background:#f0f2f5;color:#333;min-height:100vh;}
+body.dark{background:#121212;color:#eee;}
+.card{width:100%;max-width:400px;background:#fff;padding:15px;margin:20px;border-radius:10px;box-shadow:0 5px 15px rgba(0,0,0,.1);}
+body.dark .card{background:#1e1e1e;}
+button{padding:8px 12px;margin:5px;border:none;border-radius:5px;background:#1976d2;color:#fff;cursor:pointer;}
+input,textarea,select{width:100%;padding:6px;margin:5px 0;border-radius:5px;border:1px solid #ccc;box-sizing:border-box;}
+.note{border:1px solid #ddd;padding:8px;margin:5px 0;border-radius:6px;display:flex;justify-content:space-between;flex-direction:column;}
+.pinned{border-color:gold;background:#fffbea;}
+.tabs{display:flex;gap:5px;margin-bottom:10px;}
+.tab{flex:1;text-align:center;padding:8px;cursor:pointer;border-bottom:2px solid transparent;font-weight:bold;}
+.tab.active{border-bottom:2px solid #1976d2;}
+#toggleMusic{position:fixed;top:10px;right:10px;padding:5px;border-radius:5px;}
+</style>
+</head>
+<body>
+<audio id="bgMusic" loop src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"></audio>
+<button id="toggleMusic">🎵 Bật/Tắt nhạc</button>
+
+<div class="card" id="authCard">
+<h2>KiyuNotes</h2>
+<div class="tabs">
+<div class="tab active" id="tabLogin">Đăng nhập Kiyu</div>
+<div class="tab" id="tabRegister">Đăng ký Kiyu</div>
+</div>
+
+<div id="loginForm">
+<input id="loginEmail" placeholder="Email @gmail.com">
+<input id="loginPass" type="password" placeholder="Mật khẩu">
+<button id="btnLogin">Đăng nhập</button>
+<p class="msg" id="loginMsg"></p>
+</div>
+
+<div id="registerForm" style="display:none;">
+<input id="regName" placeholder="Tên">
+<input id="regEmail" placeholder="Email @gmail.com">
+<input id="regPass" type="password" placeholder="Mật khẩu">
+<button id="btnRegister">Đăng ký</button>
+<p class="msg" id="regMsg"></p>
+</div>
+
+<hr>
+<h3>Hoặc đăng nhập bằng Google</h3>
+<div id="g_id_onload"
+     data-client_id="YOUR_GOOGLE_CLIENT_ID"
+     data-callback="handleCredentialResponse">
+</div>
+<div class="g_id_signin" data-type="standard"></div>
+</div>
+
+<div class="card" id="notesCard" style="display:none;">
+<h2>KiyuNotes</h2>
+<select id="modeSelect"><option value="light">Sáng</option><option value="dark">Tối</option></select>
+<input id="noteTitle" placeholder="Tiêu đề">
+<textarea id="noteText" rows="4" placeholder="Nội dung ghi chú..."></textarea>
+<label><input id="notePinned" type="checkbox"> Ghim</label>
+<select id="textColor">
+<option value="#000000">Đen</option>
+<option value="#ff0000">Đỏ</option>
+<option value="#008000">Xanh lá</option>
+<option value="#0000ff">Xanh dương</option>
+<option value="#ffa500">Cam</option>
+</select>
+<button id="saveNote">Lưu ghi chú</button>
+<button id="undoDelete">Hoàn tác</button>
+<button id="downloadNotes">Tải TXT</button>
+<div style="margin-top:5px;display:flex;justify-content:space-between;align-items:center;">
+<button id="logout">Đăng xuất</button><span id="currentUserLabel"></span>
+</div>
+<div id="noteList"><p>Chưa có ghi chú.</p></div>
+</div>
+
+<script>
+// ----- Tabs -----
+const tabs={login:document.getElementById("tabLogin"),register:document.getElementById("tabRegister")},
+forms={login:document.getElementById("loginForm"),register:document.getElementById("registerForm")};
+tabs.login.onclick=()=>{forms.login.style.display="block";forms.register.style.display="none";tabs.login.classList.add("active");tabs.register.classList.remove("active");};
+tabs.register.onclick=()=>{forms.login.style.display="none";forms.register.style.display="block";tabs.login.classList.remove("active");tabs.register.classList.add("active");};
+
+// ----- Kiyu auth -----
+const loginF={email:document.getElementById("loginEmail"),pass:document.getElementById("loginPass")},
+registerF={name:document.getElementById("regName"),email:document.getElementById("regEmail"),pass:document.getElementById("regPass")},
+msgs={login:document.getElementById("loginMsg"),register:document.getElementById("regMsg")};
+
+let currentUser,lastDeleted;
+const validEmail=e=>/^[a-zA-Z0-9._]+@gmail\.com$/.test(e);
+const getAcc=()=>JSON.parse(localStorage.getItem("kiyuAccounts")||"{}");
+const saveAcc=a=>localStorage.setItem("kiyuAccounts",JSON.stringify(a));
+const getNotes=u=>JSON.parse(localStorage.getItem("kiyuNotes_"+u)||"[]");
+const saveNotes=(u,n)=>localStorage.setItem("kiyuNotes_"+u,JSON.stringify(n));
+
+// Register
+document.getElementById("btnRegister").onclick=()=>{
+    let n=registerF.name.value.trim(),e=registerF.email.value.trim(),p=registerF.pass.value.trim();
+    if(!n||!e||!p){msgs.register.textContent="Nhập đủ thông tin!";return;}
+    if(!validEmail(e)){msgs.register.textContent="Email phải @gmail.com";return;}
+    let a=getAcc();if(a[e]){msgs.register.textContent="Email đã tồn tại!";return;}
+    a[e]={password:p,name:n};saveAcc(a);
+    currentUser=e;openNotes(n,e);
+};
+
+// Login
+document.getElementById("btnLogin").onclick=()=>{
+    let e=loginF.email.value.trim(),p=loginF.pass.value.trim();
+    if(!e||!p){msgs.login.textContent="Nhập đủ thông tin!";return;}
+    let a=getAcc();if(!a[e]){msgs.login.textContent="Email không tồn tại!";return;}
+    if(a[e].password!==p){msgs.login.textContent="Sai mật khẩu!";return;}
+    currentUser=e;openNotes(a[e].name,e);
+};
+
+// ----- Google Sign-In -----
+function handleCredentialResponse(response){
+    const payload=parseJwt(response.credential);
+    const email=payload.email,name=payload.name;
+    currentUser=email;localStorage.setItem("kiyuUser",JSON.stringify({email,name}));
+    openNotes(name,email);
+}
+function parseJwt(token){
+    let base64Url=token.split('.')[1];let base64=base64Url.replace(/-/g,'+').replace(/_/g,'/');
+    let jsonPayload=decodeURIComponent(atob(base64).split('').map(c=>`%${('00'+c.charCodeAt(0).toString(16)).slice(-2)}`).join(''));
+    return JSON.parse(jsonPayload);
+}
+
+// ----- Notes -----
+const notes={$note:document.getElementById("notesCard"),title:document.getElementById("noteTitle"),
+text:document.getElementById("noteText"),pinned:document.getElementById("notePinned"),
+save:document.getElementById("saveNote"),undo:document.getElementById("undoDelete"),
+download:document.getElementById("downloadNotes"),list:document.getElementById("noteList"),
+logout:document.getElementById("logout"),user:document.getElementById("currentUserLabel"),
+mode:document.getElementById("modeSelect"),color:document.getElementById("textColor")};
+const audio=document.getElementById("bgMusic"),toggleMusic=document.getElementById("toggleMusic");
+
+function openNotes(name,email){
+    notes.$note.style.display="block";
+    document.getElementById("authCard").style.display="none";
+    notes.user.textContent=`Đang: ${name} (${email})`;
+    renderNotes();
+}
+
+// Save note
+notes.save.onclick=()=>{
+    if(!currentUser) return alert("Chưa đăng nhập!");
+    let t=notes.title.value.trim(),tx=notes.text.value.trim(),p=notes.pinned.checked,c=notes.color.value;
+    if(!t&&!tx)return alert("Nhập tiêu đề hoặc nội dung!");
+    let ns=getNotes(currentUser);
+    ns.push({title:t,text:tx,pinned:p,created:new Date().toLocaleString(),color:c});
+    saveNotes(currentUser,ns);notes.title.value="";notes.text.value="";notes.pinned.checked=false;
+    renderNotes();
+};
+
+// Undo
+notes.undo.onclick=()=>{if(!lastDeleted)return alert("Không có ghi chú để hoàn tác!");let ns=getNotes(currentUser);ns.splice(lastDeleted.index,0,lastDeleted.note);saveNotes(currentUser,ns);lastDeleted=null;renderNotes();};
+
+// Download TXT
+notes.download.onclick=()=>{let ns=getNotes(currentUser);if(!ns.length)return alert("Chưa có ghi chú!");let c="";ns.forEach((n,i)=>{c+=`--- Ghi chú ${i+1} ---\nTiêu đề: ${n.title}\nMàu chữ: ${n.color}\nThời gian: ${n.created}\nNội dung:\n${n.text}\n\n`;});let b=new Blob([c],{type:"text/plain"}),l=document.createElement("a");l.href=URL.createObjectURL(b);l.download="KiyuNotes.txt";l.click();};
+
+// Logout
+notes.logout.onclick=()=>{currentUser=null;lastDeleted=null;notes.$note.style.display="none";document.getElementById("authCard").style.display="block";notes.list.innerHTML="<p>Chưa có ghi chú.</p>";notes.user.textContent="";};
+
+// Mode
+notes.mode.onchange=()=>{document.body.className=notes.mode.value==="dark"?"dark":"";};
+
+// Music
+toggleMusic.onclick=()=>{if(audio.paused){audio.play();toggleMusic.textContent="🔇 Tắt nhạc";}else{audio.pause();toggleMusic.textContent="🎵 Bật nhạc";}};
+
+// Render notes
+function renderNotes(){
+    if(!currentUser)return;
+    let ns=getNotes(currentUser);notes.list.innerHTML="";
+    if(!ns.length){notes.list.innerHTML="<p>Chưa có ghi chú.</p>";return;}
+    ns.slice().reverse().forEach((n,i)=>{
+        let d=document.createElement("div");d.className="note"+(n.pinned?" pinned":"");
+        d.innerHTML=`<div style="color:${n.color}"><strong>${n.title||"(Không tiêu đề)"}</strong> <small>${n.created}</small><br>${n.text}</div>
+        <button>Xóa</button>`;
+        notes.list.appendChild(d);
+        d.querySelector("button").onclick=()=>{let ns=getNotes(currentUser);lastDeleted={note:ns[i],index:i};ns.splice(i,1);saveNotes(currentUser,ns);renderNotes();};
+    });
+}
+</script>
+</body>
+</html>
